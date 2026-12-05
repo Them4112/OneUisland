@@ -45,6 +45,8 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
             "AlexisBarreyat.BeReal", "com.bereal.ft"));
     private final HotspotSource hotspot;
     private final OtpSource otp;
+    private final IdleWidgets widgets;
+    private final NotifySource popups;
     private final NowBarMirror mirror;
     private final PrivacySource privacy;
     final CastSource cast;
@@ -175,6 +177,8 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
         downloads = new DownloadSource(ctx, this::requestRefresh);
         hotspot = new HotspotSource(ctx, main, () -> main.post(this::requestRefresh));
         otp = new OtpSource(ctx, this::requestRefresh);
+        widgets = new IdleWidgets(ctx, main, this::requestRefresh);
+        popups = new NotifySource(ctx, this::requestRefresh);
         mirror = new NowBarMirror(ctx);
         privacy = new PrivacySource(ctx, main, this::requestRefresh);
         cast = new CastSource(ctx);
@@ -252,15 +256,18 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
             ride.onNotifications(all);
             downloads.onNotifications(all);
             otp.onNotifications(all);
+            popups.onNotifications(all);
         };
         privacy.start();
         mirror.register();
         Lyrics.onLoaded = this::requestRefresh;
         nfcPay.start();
         hotspot.start();
+        widgets.start();
         VoiceLevels.get().register(ctx, () -> main.post(this::requestRefresh));
         AssistantApp.register(ctx, () -> main.post(this::requestRefresh));
         IslandSettings.watch(ctx, () -> {
+            checkRestartRequest();
             if (view != null) view.onSettingsChanged();
             updateGeometry();
             requestRefresh();
@@ -286,6 +293,67 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
         requestRefresh();
     }
 
+
+    private boolean landscapeNow;
+    private String restartSeen = "";
+
+    /**
+     * Przyciski „Restart SystemUI” i „Crash SystemUI” z ustawień: żeton "tryb:czas" w prefs.
+     * Liczy się tylko żeton zapisany po starcie tego procesu i nie starszy niż 15 s,
+     * więc SystemUI po restarcie nie zabija się drugi raz tym samym żetonem.
+     */
+    private void checkRestartRequest() {
+        String token = IslandSettings.restartToken();
+        if (token.equals(restartSeen)) return;
+        restartSeen = token;
+        int sep = token.indexOf(':');
+        if (sep <= 0) return;
+        long at;
+        try {
+            at = Long.parseLong(token.substring(sep + 1));
+        } catch (NumberFormatException e) {
+            return;
+        }
+        long wall = System.currentTimeMillis();
+        long processStart = wall - (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime());
+        if (at <= processStart || Math.abs(wall - at) > 15_000) return;
+        if (token.startsWith("crash")) {
+            XLog.i("settings: crash test requested");
+            throw new IllegalStateException("Dynamic Island crash test (settings button)");
+        }
+        XLog.i("settings: SystemUI restart requested");
+        dev.flexy.dynamicisland.xposed.CrashGuard.beforeManualRestart();
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    private static final long PAUSED_HIDE_MS = 5000;
+    private final Map<String, Long> pausedAt = new HashMap<>();
+
+    /** „Hide music after pausing”: wstrzymane media znikają po 5 s (nie przy rozwiniętej wyspie), wracają po wznowieniu. */
+    private void dropPausedMedia(List<IslandItem> items) {
+        if (!IslandSettings.hidePausedMedia()) {
+            pausedAt.clear();
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        boolean expanded = view != null && view.isExpanded();
+        Set<String> paused = new HashSet<>();
+        long next = Long.MAX_VALUE;
+        for (Iterator<IslandItem> it = items.iterator(); it.hasNext(); ) {
+            IslandItem i = it.next();
+            if (!i.isMedia || i.playing) continue;
+            paused.add(i.key);
+            Long since = pausedAt.get(i.key);
+            if (since == null || expanded) {
+                since = now;
+                pausedAt.put(i.key, since);
+            }
+            if (now - since >= PAUSED_HIDE_MS) it.remove();
+            else next = Math.min(next, since + PAUSED_HIDE_MS);
+        }
+        pausedAt.keySet().retainAll(paused);
+        if (next != Long.MAX_VALUE) main.postDelayed(this::requestRefresh, next - now + 20);
+    }
 
     public void requestRefresh() {
         if (Looper.myLooper() != main.getLooper()) {
@@ -413,7 +481,11 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
             hotspot.collect(items);
             privacy.collect(items, itemForeground());
             otp.collect(items);
+            popups.collect(items, itemForeground(), view.isExpanded());
+            alerts.collectCharging(items);
+            dropPausedMedia(items);
             items.removeIf(i -> i.packageName != null && IGNORED_PACKAGES.contains(i.packageName));
+            if (items.isEmpty()) widgets.collect(items);
             mirror.sync(hevy.current(), ride.current(), torch.available() && torch.isOn() ? torch.item() : null);
         } catch (Throwable t) {
             XLog.e("collect failed", t);
@@ -606,6 +678,7 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
         boolean glass = (position == dev.flexy.dynamicisland.Settings.POS_LEFT
                 || (tablet && position == dev.flexy.dynamicisland.Settings.POS_CENTER)) && IslandSettings.glassPill(tablet);
         boolean landscape = w > h;
+        landscapeNow = landscape;
         if (landscape) cyLandscape = cy;
         else cyPortrait = cy;
         view.setGeometry(w, cx, cy, holeD, tablet, anchor, glass, limit);
@@ -716,7 +789,8 @@ public final class IslandController implements IslandView.Host, IslandWindow.Lis
         boolean folding = SystemClock.uptimeMillis() - sleepFoldAt < SLEEP_FOLD_MS;
         boolean lockShow = barState == 1 && !dozing && !folding && !revealPending
                 && (IslandSettings.alertUnlock() || IslandSettings.lockScreenItems());
-        view.setSuppressed(((keyguard || keyguardStuck || dozing) && !folding && !lockShow) || revealPending);
+        view.setSuppressed(((keyguard || keyguardStuck || dozing) && !folding && !lockShow) || revealPending
+                || (landscapeNow && IslandSettings.hideInLandscape()));
         if (lockShow != lockShown) {
             lockShown = lockShow;
             requestRefresh();

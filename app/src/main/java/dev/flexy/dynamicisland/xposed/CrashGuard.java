@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class CrashGuard {
     /** Podbij razem z wersją: nowy build dostaje czystą szansę. */
-    static final String BUILD = "v43";
+    static final String BUILD = "v45";
 
     private static final long STABLE_AFTER_MS = 45_000;
     private static final int MAX_UNSTABLE_STARTS = 3;
@@ -103,6 +103,18 @@ public final class CrashGuard {
         void save() throws java.io.IOException {
             write(STATE, BUILD + "\n" + unstable + "\n" + ourCrashes + "\n" + firstOurCrash + "\n" + lastUnstable
                     + "\n" + fingerprint());
+        }
+    }
+
+    /** Ręczny restart SystemUI z ustawień modułu: nie licz go jako niestabilnego startu. */
+    public static void beforeManualRestart() {
+        if (dir == null) return;
+        try {
+            State st = State.load();
+            st.unstable = 0;
+            st.save();
+            XLog.i("crash guard: manual SystemUI restart, start counter cleared");
+        } catch (Throwable ignored) {
         }
     }
 

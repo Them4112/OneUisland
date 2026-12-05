@@ -18,6 +18,12 @@ final class GlyphDrawable extends Drawable {
     static final int MIC = 5;
     static final int LOCATION = 6;
     static final int KEY = 7;
+    static final int PLANE = 8;
+    static final int CHIP = 9;
+    static final int SPEED = 10;
+    static final int ALARM = 11;
+    static final int CLIPBOARD = 12;
+    static final int THERMO = 13;
 
     private final int type;
     private boolean pulse;
@@ -61,6 +67,12 @@ final class GlyphDrawable extends Drawable {
         else if (type == MIC) drawMic(c);
         else if (type == LOCATION) drawLocation(c);
         else if (type == KEY) drawKey(c);
+        else if (type == PLANE) drawPlane(c);
+        else if (type == CHIP) drawChip(c);
+        else if (type == SPEED) drawSpeed(c);
+        else if (type == ALARM) drawAlarm(c);
+        else if (type == CLIPBOARD) drawClipboard(c);
+        else if (type == THERMO) drawThermo(c);
         else drawHotspot(c);
     }
 
@@ -244,6 +256,115 @@ final class GlyphDrawable extends Drawable {
         c.drawLine(sx, cy, ex, cy, p);
         c.drawLine(ex, cy, ex, cy + w * 0.18f, p);
         c.drawLine(ex - w * 0.16f, cy, ex - w * 0.16f, cy + w * 0.13f, p);
+    }
+
+    private void drawPlane(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY();
+        c.save();
+        c.rotate(45f, cx, cy);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.11f);
+        c.drawLine(cx, cy - w * 0.36f, cx, cy + w * 0.30f, p);
+        p.setStrokeWidth(w * 0.09f);
+        path.rewind();
+        path.moveTo(cx - w * 0.38f, cy + w * 0.08f);
+        path.lineTo(cx, cy - w * 0.12f);
+        path.lineTo(cx + w * 0.38f, cy + w * 0.08f);
+        path.moveTo(cx - w * 0.16f, cy + w * 0.36f);
+        path.lineTo(cx, cy + w * 0.26f);
+        path.lineTo(cx + w * 0.16f, cy + w * 0.36f);
+        c.drawPath(path, p);
+        c.restore();
+    }
+
+    private void drawChip(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.08f);
+        float half = w * 0.25f;
+        r.set(cx - half, cy - half, cx + half, cy + half);
+        c.drawRoundRect(r, w * 0.07f, w * 0.07f, p);
+        float pin = w * 0.11f;
+        for (int i = -1; i <= 1; i += 2) {
+            float o = i * w * 0.11f;
+            c.drawLine(cx + o, cy - half - pin, cx + o, cy - half, p);
+            c.drawLine(cx + o, cy + half, cx + o, cy + half + pin, p);
+            c.drawLine(cx - half - pin, cy + o, cx - half, cy + o, p);
+            c.drawLine(cx + half, cy + o, cx + half + pin, cy + o, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        float in = w * 0.09f;
+        r.set(cx - in, cy - in, cx + in, cy + in);
+        c.drawRoundRect(r, w * 0.03f, w * 0.03f, p);
+    }
+
+    private void drawSpeed(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.09f);
+        float half = w * 0.30f;
+        float head = w * 0.13f;
+        float dx = w * 0.17f;
+        path.rewind();
+        // strzałka w dół (pobieranie) po lewej, w górę (wysyłanie) po prawej
+        path.moveTo(cx - dx, cy - half);
+        path.lineTo(cx - dx, cy + half);
+        path.moveTo(cx - dx - head, cy + half - head);
+        path.lineTo(cx - dx, cy + half);
+        path.lineTo(cx - dx + head, cy + half - head);
+        path.moveTo(cx + dx, cy + half);
+        path.lineTo(cx + dx, cy - half);
+        path.moveTo(cx + dx - head, cy - half + head);
+        path.lineTo(cx + dx, cy - half);
+        path.lineTo(cx + dx + head, cy - half + head);
+        c.drawPath(path, p);
+    }
+
+    private void drawAlarm(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY() + w * 0.04f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.08f);
+        float rad = w * 0.28f;
+        c.drawCircle(cx, cy, rad, p);
+        c.drawLine(cx, cy - rad * 0.55f, cx, cy, p);
+        c.drawLine(cx, cy, cx + rad * 0.42f, cy + rad * 0.25f, p);
+        c.drawLine(cx - w * 0.36f, cy - w * 0.25f, cx - w * 0.22f, cy - w * 0.37f, p);
+        c.drawLine(cx + w * 0.36f, cy - w * 0.25f, cx + w * 0.22f, cy - w * 0.37f, p);
+    }
+
+    private void drawThermo(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.08f);
+        r.set(cx - w * 0.09f, cy - w * 0.36f, cx + w * 0.09f, cy + w * 0.14f);
+        c.drawRoundRect(r, w * 0.09f, w * 0.09f, p);
+        c.drawLine(cx, cy - w * 0.10f, cx, cy + w * 0.18f, p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy + w * 0.22f, w * 0.15f, p);
+    }
+
+    private void drawClipboard(Canvas c) {
+        float w = getBounds().width();
+        float cx = getBounds().exactCenterX();
+        float cy = getBounds().exactCenterY();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.08f);
+        r.set(cx - w * 0.24f, cy - w * 0.28f, cx + w * 0.24f, cy + w * 0.36f);
+        c.drawRoundRect(r, w * 0.08f, w * 0.08f, p);
+        c.drawLine(cx - w * 0.10f, cy + w * 0.02f, cx + w * 0.10f, cy + w * 0.02f, p);
+        c.drawLine(cx - w * 0.10f, cy + w * 0.18f, cx + w * 0.10f, cy + w * 0.18f, p);
+        p.setStrokeWidth(w * 0.13f);
+        c.drawLine(cx - w * 0.09f, cy - w * 0.30f, cx + w * 0.09f, cy - w * 0.30f, p);
     }
 
     @Override

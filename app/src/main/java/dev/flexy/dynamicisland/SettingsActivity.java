@@ -79,17 +79,42 @@ public final class SettingsActivity extends Activity {
                 startActivity(new Intent(this, SettingsActivity.class).putExtra(EXTRA_SCREEN, SCREEN_POSITION)));
         link(island, "Priority order", () -> "", () ->
                 startActivity(new Intent(this, SettingsActivity.class).putExtra(EXTRA_SCREEN, SCREEN_PRIORITY)));
-        toggle(island, "White outline", Settings.OUTLINE, Settings.DEF_OUTLINE);
+        Switch outline = toggle(island, "White outline", Settings.OUTLINE, Settings.DEF_OUTLINE);
+        Switch outlineTint = toggle(island, "Outline in activity colour (call, recording, music)", Settings.OUTLINE_TINT, Settings.DEF_OUTLINE_TINT);
+        refreshers.add(() -> outlineTint.setEnabled(prefs.getBoolean(Settings.OUTLINE, Settings.DEF_OUTLINE)));
         toggle(island, "ColorOS side brackets", Settings.BRACKETS, Settings.DEF_BRACKETS);
+        Switch bracketCurve = toggle(island, "Droidtools bracket shape (off: thin arcs)", Settings.BRACKET_CURVE, Settings.DEF_BRACKET_CURVE);
+        Switch bracketShoot = toggle(island, "Bracket bounce animation", Settings.BRACKET_SHOOT, Settings.DEF_BRACKET_SHOOT);
+        refreshers.add(() -> {
+            boolean on = prefs.getBoolean(Settings.BRACKETS, Settings.DEF_BRACKETS);
+            bracketCurve.setEnabled(on);
+            bracketShoot.setEnabled(on);
+        });
+        toggle(island, "Vibration feedback", Settings.HAPTICS, Settings.DEF_HAPTICS);
+        toggle(island, "Hide in landscape", Settings.HIDE_LANDSCAPE, Settings.DEF_HIDE_LANDSCAPE);
         toggle(island, "Show on lock screen (Hevy, rides, flashlight, media)", Settings.LOCK_SCREEN_ITEMS, Settings.DEF_LOCK_SCREEN_ITEMS);
         toggle(island, "Samsung Now Bar pill (Hevy, rides, flashlight)", Settings.NOW_BAR_MIRROR, Settings.DEF_NOW_BAR_MIRROR);
         toggle(island, "Detailed second capsule", Settings.DETAILED_BUBBLE, Settings.DEF_DETAILED_BUBBLE);
+
+        gap(root);
+        LinearLayout music = group(root, "Music");
+        toggle(music, "Real audio spectrum in the bars (bass \u2192 treble)", Settings.VISUALIZER_REAL, Settings.DEF_VISUALIZER_REAL);
+        toggle(music, "Spinning album art in the pill", Settings.SPIN_ART, Settings.DEF_SPIN_ART);
+        toggle(music, "Hide music 5 s after pausing", Settings.HIDE_PAUSED_MEDIA, Settings.DEF_HIDE_PAUSED_MEDIA);
 
         gap(root);
         LinearLayout cards = group(root, "Cards");
         toggle(cards, "Frosted glass design", Settings.FROSTED_CARDS, Settings.DEF_FROSTED_CARDS);
         toggle(cards, "Recent Spotify playlists", Settings.SPOTIFY_RECENTS, Settings.DEF_SPOTIFY_RECENTS);
         toggle(cards, "Song lyrics on the music card (lrclib.net)", Settings.LYRICS, Settings.DEF_LYRICS);
+        toggle(cards, "Wavy progress bar on the music card", Settings.WAVY_SEEK, Settings.DEF_WAVY_SEEK);
+
+        gap(root);
+        LinearLayout widgets = group(root, "When the island is empty");
+        toggle(widgets, "Network speed", Settings.WIDGET_NET, Settings.DEF_WIDGET_NET);
+        toggle(widgets, "RAM usage", Settings.WIDGET_RAM, Settings.DEF_WIDGET_RAM);
+        toggle(widgets, "Next alarm (within 12 h)", Settings.WIDGET_ALARM, Settings.DEF_WIDGET_ALARM);
+        toggle(widgets, "Battery temperature", Settings.WIDGET_TEMP, Settings.DEF_WIDGET_TEMP);
 
         gap(root);
         LinearLayout alerts = group(root, "Alerts");
@@ -100,7 +125,12 @@ public final class SettingsActivity extends Activity {
         toggle(alerts, "Sound / Vibrate / Mute", Settings.ALERT_RINGER, Settings.DEF_ALERT_RINGER);
         toggle(alerts, "Low battery (20% and 10%)", Settings.ALERT_BATTERY, Settings.DEF_ALERT_BATTERY);
         toggle(alerts, "Charger plugged in (watts + percent)", Settings.CHARGE_WATTS, Settings.DEF_CHARGE_WATTS);
+        toggle(alerts, "Charging indicator while plugged in", Settings.PERSISTENT_CHARGING, Settings.DEF_PERSISTENT_CHARGING);
+        toggle(alerts, "Power saving on / off", Settings.ALERT_POWER_SAVING, Settings.DEF_ALERT_POWER_SAVING);
+        toggle(alerts, "New notifications (app icon + sender, 4 s)", Settings.ALERT_NOTIFICATIONS, Settings.DEF_ALERT_NOTIFICATIONS);
         toggle(alerts, "Hotspot on / off", Settings.ALERT_HOTSPOT, Settings.DEF_ALERT_HOTSPOT);
+        toggle(alerts, "Airplane mode on / off", Settings.ALERT_AIRPLANE, Settings.DEF_ALERT_AIRPLANE);
+        toggle(alerts, "Copied to clipboard", Settings.ALERT_CLIPBOARD, Settings.DEF_ALERT_CLIPBOARD);
         toggle(alerts, "Phone unlocked", Settings.ALERT_UNLOCK, Settings.DEF_ALERT_UNLOCK);
         toggle(alerts, "Download progress", Settings.ALERT_DOWNLOAD, Settings.DEF_ALERT_DOWNLOAD);
         toggle(alerts, "Ride apps (Uber / Bolt / FreeNow)", Settings.ALERT_RIDE, Settings.DEF_ALERT_RIDE);
@@ -122,7 +152,39 @@ public final class SettingsActivity extends Activity {
             refresh();
         });
         root.addView(reset, rlp);
+        action(root, "Restart SystemUI", 0xFF0A84FF, () -> confirm("Restart SystemUI?",
+                "The status bar and the island disappear for a few seconds and come back. Crash Guard does not count it.",
+                "Restart", () -> requestRestart("restart")));
+        action(root, "Crash SystemUI (Crash Guard test)", 0xFFFF453A, () -> confirm("Crash SystemUI?",
+                "Throws a real exception inside the module. Three crashes within 10 minutes switch the module off for an hour.",
+                "Crash", () -> requestRestart("crash")));
         refresh();
+    }
+
+    private void action(LinearLayout root, String name, int color, Runnable run) {
+        Button b = new Button(this);
+        b.setText(name);
+        b.setAllCaps(false);
+        b.setTextColor(color);
+        b.setBackground(round(card, dp(22)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        lp.topMargin = dp(16);
+        b.setOnClickListener(v -> run.run());
+        root.addView(b, lp);
+    }
+
+    private void confirm(String title, String message, String yes, Runnable run) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(yes, (d, w) -> run.run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** SystemUI czyta żeton przez SettingsProvider; ważny 15 s, żeby stary zapis nie zadziałał po restarcie. */
+    private void requestRestart(String mode) {
+        prefs.edit().putString(Settings.RESTART_TOKEN, mode + ":" + System.currentTimeMillis()).apply();
     }
 
     @Override

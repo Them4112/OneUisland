@@ -71,6 +71,95 @@ final class AlertSource {
         } catch (Throwable t) {
             XLog.e("DND receiver failed", t);
         }
+        startAirplane();
+        startClipboard();
+    }
+
+    private static final int PLANE_ORANGE = 0xFFFF9F0A;
+    private long clipShownAt;
+
+    private void startAirplane() {
+        try {
+            ctx.registerReceiver(new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent i) {
+                    if (!IslandSettings.alertAirplane()) return;
+                    boolean on;
+                    if (i.hasExtra("state")) {
+                        on = i.getBooleanExtra("state", false);
+                    } else {
+                        on = android.provider.Settings.Global.getInt(ctx.getContentResolver(),
+                                android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) != 0;
+                    }
+                    show(airplaneItem(on));
+                }
+            }, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED), Context.RECEIVER_EXPORTED);
+        } catch (Throwable t) {
+            XLog.e("airplane receiver failed", t);
+        }
+    }
+
+    private IslandItem airplaneItem(boolean on) {
+        IslandItem it = new IslandItem("alert:airplane");
+        it.alert = true;
+        it.kind = IslandItem.Kind.LIVE;
+        it.packageName = ctx.getPackageName();
+        it.icon = new GlyphDrawable(GlyphDrawable.PLANE, false);
+        it.iconColor = true;
+        it.iconTint = on ? PLANE_ORANGE : OFF_GREY;
+        it.accent = it.iconTint;
+        it.title = "Airplane mode";
+        it.trailing = IslandItem.Trailing.TEXT;
+        it.trailingText = on ? "On" : "Off";
+        it.trailingColor = on ? PLANE_ORANGE : OFF_TEXT;
+        it.noExpand = true;
+        it.postTime = Long.MAX_VALUE;
+        return it;
+    }
+
+    /** „Copied” po skopiowaniu czegokolwiek; czyta tylko opis schowka (typ), nigdy treść. */
+    private void startClipboard() {
+        try {
+            android.content.ClipboardManager cm = ctx.getSystemService(android.content.ClipboardManager.class);
+            if (cm == null) return;
+            cm.addPrimaryClipChangedListener(() -> {
+                if (!IslandSettings.alertClipboard()) return;
+                long now = SystemClock.uptimeMillis();
+                if (now - clipShownAt < 400) return;
+                clipShownAt = now;
+                String what = "Text";
+                try {
+                    android.content.ClipDescription d = cm.getPrimaryClipDescription();
+                    if (d == null) return;
+                    if (d.hasMimeType("image/*")) what = "Image";
+                    else if (d.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_URILIST)) what = "Link";
+                } catch (Throwable t) {
+                    XLog.e("clipboard description failed", t);
+                }
+                String label = what;
+                btMain.post(() -> show(clipboardItem(label), 1800));
+            });
+        } catch (Throwable t) {
+            XLog.e("clipboard listener failed", t);
+        }
+    }
+
+    private IslandItem clipboardItem(String what) {
+        IslandItem it = new IslandItem("alert:clipboard");
+        it.alert = true;
+        it.kind = IslandItem.Kind.LIVE;
+        it.packageName = ctx.getPackageName();
+        it.icon = new GlyphDrawable(GlyphDrawable.CLIPBOARD, false);
+        it.iconColor = true;
+        it.iconTint = 0xFFFFFFFF;
+        it.accent = 0xFFFFFFFF;
+        it.title = "Copied";
+        it.trailing = IslandItem.Trailing.TEXT;
+        it.trailingText = what;
+        it.trailingColor = OFF_TEXT;
+        it.noExpand = true;
+        it.postTime = Long.MAX_VALUE;
+        return it;
     }
 
     IslandItem current(long now, boolean expanded) {
@@ -200,8 +289,12 @@ final class AlertSource {
                     int scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
                     int plugType = i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
                     if (level < 0 || scale <= 0) return;
-                    onBatteryLevel(Math.round(level * 100f / scale), plugType != 0);
-                    onPlugged(plugType, i, Math.round(level * 100f / scale));
+                    int percent = Math.round(level * 100f / scale);
+                    onBatteryLevel(percent, plugType != 0);
+                    onPlugged(plugType, i, percent);
+                    if (IslandSettings.persistentCharging() && (plugType > 0 ? plugType * 1000 + percent : -1) != chargingSig) {
+                        onChanged.run();
+                    }
                 }
             }, new IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_EXPORTED);
         } catch (Throwable t) {
@@ -213,11 +306,82 @@ final class AlertSource {
                     new android.database.ContentObserver(btMain) {
                         @Override public void onChange(boolean selfChange) {
                             refreshBatteryAlert();
+                            onPowerSavingChanged();
                         }
                     });
         } catch (Throwable t) {
             XLog.e("power saving observer failed", t);
         }
+    }
+
+    private Boolean savingOn;
+
+    /** Oszczędzanie energii włączone / wyłączone (z panelu, rutyny albo z karty niskiej baterii). */
+    private void onPowerSavingChanged() {
+        boolean on = powerSaving();
+        if (savingOn != null && savingOn == on) return;
+        savingOn = on;
+        if (!IslandSettings.alertPowerSaving()) return;
+        // karta niskiej baterii sama pokazuje ten stan
+        if (current != null && "alert:battery".equals(current.key)) return;
+        show(powerSavingItem(on));
+    }
+
+    private IslandItem powerSavingItem(boolean on) {
+        IslandItem it = new IslandItem("alert:powersaving");
+        it.alert = true;
+        it.kind = IslandItem.Kind.LIVE;
+        it.packageName = ctx.getPackageName();
+        int color = on ? POWER_YELLOW : OFF_GREY;
+        Drawable d = batteryLevel < 0 ? null : statusBarBattery(batteryLevel, color);
+        if (d != null) {
+            it.icon = new Fit(d, 1f);
+            it.iconIsImage = true;
+        }
+        it.iconColor = true;
+        it.iconTint = color;
+        it.accent = color;
+        it.title = "Power saving";
+        it.trailing = IslandItem.Trailing.TEXT;
+        it.trailingText = on ? "On" : "Off";
+        it.trailingColor = on ? POWER_YELLOW : OFF_TEXT;
+        it.noExpand = true;
+        it.postTime = Long.MAX_VALUE;
+        return it;
+    }
+
+    private IslandItem chargingItem;
+    private int chargingSig = -1;
+
+    /** Stały wskaźnik ładowania (Droidtools „persistent charging”): zielona bateria i procent, dopóki kabel jest podłączony. */
+    void collectCharging(List<IslandItem> out) {
+        if (!IslandSettings.persistentCharging() || lastPlugType <= 0 || batteryLevel < 0) {
+            chargingItem = null;
+            chargingSig = -1;
+            return;
+        }
+        int sig = lastPlugType * 1000 + batteryLevel;
+        if (chargingItem == null || sig != chargingSig) {
+            chargingSig = sig;
+            IslandItem it = new IslandItem("charging");
+            it.kind = IslandItem.Kind.CHARGING;
+            it.packageName = ctx.getPackageName();
+            Drawable d = statusBarBattery(batteryLevel, CHARGE_GREEN);
+            if (d != null) {
+                it.icon = new Fit(d, 1f);
+                it.iconIsImage = true;
+            }
+            it.iconColor = true;
+            it.accent = CHARGE_GREEN;
+            boolean wireless = lastPlugType == android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS;
+            it.title = batteryLevel >= 100 ? "Fully charged" : wireless ? "Wireless charging" : "Charging";
+            it.trailing = IslandItem.Trailing.TEXT;
+            it.trailingText = batteryLevel + "%";
+            it.trailingColor = CHARGE_GREEN;
+            it.noExpand = true;
+            chargingItem = it;
+        }
+        out.add(chargingItem);
     }
 
     private void refreshBatteryAlert() {

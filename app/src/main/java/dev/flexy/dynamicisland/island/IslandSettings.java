@@ -74,6 +74,83 @@ final class IslandSettings {
         return values.getBoolean(Settings.BRACKETS, Settings.DEF_BRACKETS);
     }
 
+    static boolean outlineTint() {
+        return values.getBoolean(Settings.OUTLINE_TINT, Settings.DEF_OUTLINE_TINT);
+    }
+
+    static boolean wavySeek() {
+        return values.getBoolean(Settings.WAVY_SEEK, Settings.DEF_WAVY_SEEK);
+    }
+
+    static boolean alertAirplane() {
+        return values.getBoolean(Settings.ALERT_AIRPLANE, Settings.DEF_ALERT_AIRPLANE);
+    }
+
+    static boolean alertClipboard() {
+        return values.getBoolean(Settings.ALERT_CLIPBOARD, Settings.DEF_ALERT_CLIPBOARD);
+    }
+
+    static boolean widgetNet() {
+        return values.getBoolean(Settings.WIDGET_NET, Settings.DEF_WIDGET_NET);
+    }
+
+    static boolean widgetRam() {
+        return values.getBoolean(Settings.WIDGET_RAM, Settings.DEF_WIDGET_RAM);
+    }
+
+    static boolean widgetAlarm() {
+        return values.getBoolean(Settings.WIDGET_ALARM, Settings.DEF_WIDGET_ALARM);
+    }
+
+    static boolean visualizerReal() {
+        return values.getBoolean(Settings.VISUALIZER_REAL, Settings.DEF_VISUALIZER_REAL);
+    }
+
+    static boolean bracketCurve() {
+        return values.getBoolean(Settings.BRACKET_CURVE, Settings.DEF_BRACKET_CURVE);
+    }
+
+    static boolean bracketShoot() {
+        return values.getBoolean(Settings.BRACKET_SHOOT, Settings.DEF_BRACKET_SHOOT);
+    }
+
+    static boolean haptics() {
+        return values.getBoolean(Settings.HAPTICS, Settings.DEF_HAPTICS);
+    }
+
+    static boolean spinArt() {
+        return values.getBoolean(Settings.SPIN_ART, Settings.DEF_SPIN_ART);
+    }
+
+    static boolean hidePausedMedia() {
+        return values.getBoolean(Settings.HIDE_PAUSED_MEDIA, Settings.DEF_HIDE_PAUSED_MEDIA);
+    }
+
+    static boolean persistentCharging() {
+        return values.getBoolean(Settings.PERSISTENT_CHARGING, Settings.DEF_PERSISTENT_CHARGING);
+    }
+
+    static boolean hideInLandscape() {
+        return values.getBoolean(Settings.HIDE_LANDSCAPE, Settings.DEF_HIDE_LANDSCAPE);
+    }
+
+    static boolean widgetTemp() {
+        return values.getBoolean(Settings.WIDGET_TEMP, Settings.DEF_WIDGET_TEMP);
+    }
+
+    static boolean alertPowerSaving() {
+        return values.getBoolean(Settings.ALERT_POWER_SAVING, Settings.DEF_ALERT_POWER_SAVING);
+    }
+
+    static boolean alertNotifications() {
+        return values.getBoolean(Settings.ALERT_NOTIFICATIONS, Settings.DEF_ALERT_NOTIFICATIONS);
+    }
+
+    static String restartToken() {
+        String s = values.getString(Settings.RESTART_TOKEN);
+        return s == null ? "" : s;
+    }
+
     static boolean outline() {
         return values.getBoolean(Settings.OUTLINE, Settings.DEF_OUTLINE);
     }

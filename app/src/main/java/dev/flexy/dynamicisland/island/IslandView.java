@@ -146,9 +146,9 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
     private final Spring pulse;
     private final Spring offsetX;
     private final Spring split;
-    private final Spring[] waveBars = new Spring[4];
+    private final Spring[] waveBars = new Spring[AudioLevels.BANDS];
     private final Spring bubbleExtra = new Spring(0f, 0.36f, 0.82f).setValueThreshold(0.3f);
-    private final float[] waveLevel = new float[4];
+    private final float[] waveLevel = new float[AudioLevels.BANDS];
     private float shade;
     private long lastFrameNanos;
     private boolean frameScheduled;
@@ -173,6 +173,10 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
     private final Paint bracketPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Spring bracketOn = new Spring(0f, 0.38f, 0.82f).setValueThreshold(0.004f);
     private float bracketTarget = -1f;
+    /** Wystrzał nawiasów na boki po zwinięciu / pojawieniu się wyspy (px): impuls i sprężysty powrót, jak w Droidtools. */
+    private final Spring bracketShoot = new Spring(0f, 0.39f, 0.65f).setValueThreshold(0.1f);
+    private long bracketShootAt;
+    private final Path bracketPath = new Path();
     private final Paint bracketGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cardStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -309,8 +313,8 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         bubbleGap = dp(6);
         minPillW = dp(64);
         ringSize = dp(17);
-        waveBarW = dp(3.8f);
-        waveGap = dp(2.6f);
+        waveBarW = dp(3.2f);
+        waveGap = dp(2.2f);
         outlineW = Math.max(1.5f, dp(0.7f));
         cardMargin = dp(12);
         cardMaxW = dp(420);
@@ -334,10 +338,10 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         outlinePaint.setColor(0x47FFFFFF);
         bracketPaint.setStyle(Paint.Style.STROKE);
         bracketPaint.setStrokeCap(Paint.Cap.ROUND);
-        bracketPaint.setStrokeWidth(dp(1.6f));
+        bracketPaint.setStrokeWidth(dp(2f));
         bracketGlowPaint.setStyle(Paint.Style.STROKE);
         bracketGlowPaint.setStrokeCap(Paint.Cap.ROUND);
-        bracketGlowPaint.setStrokeWidth(dp(4f));
+        bracketGlowPaint.setStrokeWidth(dp(4.4f));
         bracketGlowPaint.setMaskFilter(new BlurMaskFilter(dp(3f), BlurMaskFilter.Blur.NORMAL));
         cardStroke.setStyle(Paint.Style.STROKE);
         cardStroke.setStrokeWidth(outlineW);
@@ -774,11 +778,18 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
                 || shadeAlpha() <= 0.001f;
     }
 
+    /** Wszystkie wibracje wyspy idą tędy: jeden przełącznik w ustawieniach. */
+    @Override
+    public boolean performHapticFeedback(int feedbackConstant) {
+        return IslandSettings.haptics() && super.performHapticFeedback(feedbackConstant);
+    }
+
     public float visibleAlpha() {
         return visibility.value() * suppress.value() * shadeAlpha();
     }
 
     public boolean needsAudio() {
+        if (!IslandSettings.visualizerReal()) return false;
         if (mode != Mode.COMPACT || mainIn == null || visibleAlpha() < 0.2f) return false;
         IslandItem it = mainIn.content.item;
         if (it.trailing == IslandItem.Trailing.WAVEFORM && it.playing) return true;
@@ -795,7 +806,7 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         // łuki ColorOS wystają poza kapsułę i bańkę: ikony paska stanu mają ustąpić także im
         float bracket = bracketOn.value();
         if (bracket > 0.01f && mode == Mode.COMPACT) {
-            float reach = bracketGap() + dp(1.6f) / 2f + dp(3f);
+            float reach = bracketGap() + (IslandSettings.bracketCurve() ? bracketW() : dp(0.8f)) + dp(3f);
             out.left -= reach * bracket;
             out.right += reach * bracket;
         }
@@ -1204,16 +1215,26 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         active |= stepBubbleExtra(dt);
         float bt = mode == Mode.COMPACT && IslandSettings.brackets() ? 1f : 0f;
         if (bt != bracketTarget) {
+            boolean first = bracketTarget < 0f;
             bracketTarget = bt;
-            bracketOn.animateTo(bt, bt > 0 ? 0.42f : 0.28f, 0.8f);
+            bracketOn.animateTo(bt, bt > 0 ? 0.3f : 0.2f, 1f);
+            // Droidtools: 70 ms po zwinięciu / pojawieniu się wyspy nawiasy dostają impuls na zewnątrz
+            bracketShootAt = bt > 0 && !first ? t + 70 : 0;
+        }
+        if (bracketShootAt != 0 && t >= bracketShootAt) {
+            bracketShootAt = 0;
+            if (IslandSettings.bracketShoot()) bracketShoot.impulse(dp(240f));
         }
         active |= bracketOn.step(dt);
+        active |= bracketShoot.step(dt);
+        active |= bracketShootAt != 0;
         float ot = IslandSettings.outline() ? 1f : 0f;
         if (ot != outlineTarget) {
             outlineTarget = ot;
             outlineOn.animateTo(ot, 0.35f, 1f);
         }
         active |= outlineOn.step(dt);
+        active |= mainOutline.running(t) || bubbleOutline.running(t);
         active |= pillBlob.step(dt);
         active |= stackDx.step(dt);
         active |= stackDy.step(dt);
@@ -1368,30 +1389,35 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         if (mainIn != null && mainIn.content.item.isMedia) {
             MediaFx fx = mediaFxByKey.get(mainIn.content.item.key);
             need |= fx != null && fx.animating(now());
+            need |= mode == Mode.COMPACT && mainIn.content.item.playing && IslandSettings.spinArt();
         }
         if (bubbleIn != null && bubbleIn.content.item.isMedia) {
             MediaFx fx = mediaFxByKey.get(bubbleIn.content.item.key);
             need |= fx != null && fx.animating(now());
+            need |= mode == Mode.COMPACT && bubbleIn.content.item.playing && IslandSettings.spinArt();
         }
         if (waveItem != null) {
             AudioLevels audio = host.audio();
-            boolean live = waveItem.playing && audio != null && audio.isLive();
-            float k = 1f - (float) Math.exp(-dt / 0.09f);
+            boolean real = IslandSettings.visualizerReal();
+            boolean live = real && waveItem.playing && audio != null && audio.isLive();
+            // udawany ruch tylko wtedy, gdy przechwytywanie nie działa albo nie widzi tego wyjścia (cisza > 3 s)
+            boolean fake = waveItem.playing && !live
+                    && (!real || audio == null || !audio.isRunning() || audio.silentMs() > 3000);
+            float k = 1f - (float) Math.exp(-dt / 0.045f);
             for (int i = 0; i < waveBars.length; i++) {
                 Spring bar = waveBars[i];
                 if (live) {
-                    float raw = audio.level(BAND_ORDER[i]);
-                    if (i == waveBars.length - 1) raw = Math.max(raw, audio.level(4));
-                    waveLevel[i] += (raw - waveLevel[i]) * k;
-                    float target = 0.10f + 0.90f * waveLevel[i];
-                    if (target > bar.value()) bar.animateTo(target, 0.13f, 0.85f);
-                    else bar.animateTo(target, 0.30f, 1f);
-                } else if (waveItem.playing) {
+                    // słupki od lewej do prawej: bas, niski środek, środek, wysoki środek, góra
+                    waveLevel[i] += (audio.level(i) - waveLevel[i]) * k;
+                    float target = 0.06f + 0.94f * waveLevel[i];
+                    if (target > bar.value()) bar.animateTo(target, 0.10f, 0.85f);
+                    else bar.animateTo(target, 0.22f, 1f);
+                } else if (fake) {
                     if (bar.isAtRest() || Math.abs(bar.value() - bar.target()) < 0.05f) {
                         bar.animateTo(0.2f + random.nextFloat() * 0.45f, 0.32f + random.nextFloat() * 0.14f, 0.95f);
                     }
                 } else {
-                    bar.animateTo(0.15f, 0.3f, 0.95f);
+                    bar.animateTo(waveItem.playing ? 0.06f : 0.15f, 0.3f, 0.95f);
                 }
                 if (!live) waveLevel[i] += (bar.value() - waveLevel[i]) * k;
                 need |= bar.step(dt);
@@ -1400,8 +1426,6 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         }
         return need;
     }
-
-    private static final int[] BAND_ORDER = {2, 0, 1, 3};
 
     private IslandItem detailedBubbleItem() {
         if (mode != Mode.COMPACT || bubbleIn == null || !IslandSettings.detailedBubble()) return null;
@@ -1688,20 +1712,58 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         canvas.restoreToCount(save);
     }
 
-    /** Dwie obwódki jak w ColorOS: łuk „(” przy lewym końcu kapsuły i „)” przy prawym końcu bańki (albo kapsuły). */
+    /** Nawiasy „(” i „)” po bokach wyspy: kształt i animacja z Droidtools; prawy obejmuje bańkę, gdy jest. */
     private float bracketGap() {
-        return dp(7f);
+        return IslandSettings.bracketCurve() ? dp(6f) : dp(7f);
     }
 
-    private void drawBrackets(Canvas canvas, float r, boolean hasBubble, float br) {
+    private float bracketW() {
+        return dp(5f);
+    }
+
+    private void drawBrackets(Canvas canvas, boolean hasBubble) {
         float open = clamp01(bracketOn.value());
-        float a = pillBlob.value() * visibleAlpha() * open;
+        float emerge = clamp01((mainRect.width() - restWidth() - dp(2)) / dp(14));
+        float a = pillBlob.value() * visibleAlpha() * open * emerge;
         if (a < 0.02f) return;
-        float gap = bracketGap();
-        float sweep = 78f * (0.25f + 0.75f * open);
-        // czarne, półprzezroczyste łuki z miękkim cieniem: krótkie, odsunięte od kapsuły i bańki
+        if (!IslandSettings.bracketCurve()) {
+            drawBracketArcs(canvas, hasBubble, a, open);
+            return;
+        }
+        bracketPaint.setStrokeWidth(dp(2f));
+        bracketGlowPaint.setStrokeWidth(dp(4.4f));
+        float shoot = bracketShoot.value();
+        float s = bracketPaint.getStrokeWidth();
+        float w = bracketW() + 0.2f * Math.max(0f, shoot);
+        float h = Math.max(dp(16f), Math.min(dp(21f), mainRect.height() * 0.52f));
+        float top = mainRect.centerY() - h / 2f;
+        float gap = bracketGap() + shoot;
+        // czarne, półprzezroczyste, z miękkim cieniem
         bracketPaint.setColor(Colors.withAlpha(0xFF000000, 0.42f * a));
         bracketGlowPaint.setColor(Colors.withAlpha(0xFF000000, 0.18f * a));
+        float lx = mainRect.left - gap - w;
+        bracketPath.rewind();
+        bracketPath.moveTo(lx + w - s / 2f, top + s / 2f);
+        bracketPath.cubicTo(lx + s / 2f, top + h * 0.22f, lx + s / 2f, top + h * 0.78f, lx + w - s / 2f, top + h - s / 2f);
+        canvas.drawPath(bracketPath, bracketGlowPaint);
+        canvas.drawPath(bracketPath, bracketPaint);
+        float rx = (hasBubble ? Math.max(mainRect.right, bubbleRect.right) : mainRect.right) + gap;
+        bracketPath.rewind();
+        bracketPath.moveTo(rx + s / 2f, top + s / 2f);
+        bracketPath.cubicTo(rx + w - s / 2f, top + h * 0.22f, rx + w - s / 2f, top + h * 0.78f, rx + s / 2f, top + h - s / 2f);
+        canvas.drawPath(bracketPath, bracketGlowPaint);
+        canvas.drawPath(bracketPath, bracketPaint);
+    }
+
+    /** Starszy wygląd (v43): cienkie łuki współśrodkowe z końcem kapsuły i bańki. */
+    private void drawBracketArcs(Canvas canvas, boolean hasBubble, float a, float open) {
+        bracketPaint.setStrokeWidth(dp(1.6f));
+        bracketGlowPaint.setStrokeWidth(dp(4f));
+        float gap = bracketGap() + Math.max(0f, bracketShoot.value());
+        float sweep = 78f * (0.25f + 0.75f * open);
+        bracketPaint.setColor(Colors.withAlpha(0xFF000000, 0.42f * a));
+        bracketGlowPaint.setColor(Colors.withAlpha(0xFF000000, 0.18f * a));
+        float r = mainRect.height() / 2f;
         float lr = r + gap;
         float lcx = mainRect.left + r;
         float lcy = mainRect.centerY();
@@ -1710,6 +1772,7 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         canvas.drawArc(tmpRect, 180f - sweep / 2f, sweep, false, bracketPaint);
         float rr, rcx, rcy;
         if (hasBubble) {
+            float br = bubbleRect.height() / 2f;
             rr = br + gap;
             rcx = bubbleRect.right - br;
             rcy = bubbleRect.centerY();
@@ -1721,6 +1784,50 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         tmpRect.set(rcx - rr, rcy - rr, rcx + rr, rcy + rr);
         canvas.drawArc(tmpRect, -sweep / 2f, sweep, false, bracketGlowPaint);
         canvas.drawArc(tmpRect, -sweep / 2f, sweep, false, bracketPaint);
+    }
+
+    private static final int OUTLINE_WHITE = 0x47FFFFFF;
+
+    private static final class TintFade {
+        private int from;
+        private int to;
+        private long start;
+        private boolean primed;
+
+        int value(int target, long now) {
+            if (!primed) {
+                primed = true;
+                from = to = target;
+            } else if (target != to) {
+                from = current(now);
+                to = target;
+                start = now;
+            }
+            return current(now);
+        }
+
+        boolean running(long now) {
+            return primed && now - start < 300;
+        }
+
+        private int current(long now) {
+            float k = (now - start) / 300f;
+            return k >= 1f ? to : Colors.blend(from, to, Math.max(0f, k));
+        }
+    }
+
+    private final TintFade mainOutline = new TintFade();
+    private final TintFade bubbleOutline = new TintFade();
+
+    /** Kolor obwódki wg aktywności (Droidtools): rozmowa zielona, nagrywanie czerwone, muzyka w kolorze okładki. */
+    private int outlineTintOf(Layer layer) {
+        if (layer == null || mode != Mode.COMPACT || !IslandSettings.outlineTint()) return OUTLINE_WHITE;
+        IslandItem it = layer.content.item;
+        if (it.kind == IslandItem.Kind.CALL) return 0x8C30D158;
+        if (it.kind == IslandItem.Kind.RECORDING) return 0x8CFF3B30;
+        if (it.isMedia) return (Colors.readableOnBlack(mediaFx(it).accentTo) & 0x00FFFFFF) | 0x8C000000;
+        if (it.torch && it.torchOn) return 0x73FFFFFF;
+        return OUTLINE_WHITE;
     }
 
     private void drawPillAndBubble(Canvas canvas, long t) {
@@ -1753,14 +1860,16 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         if (!glass && ((pillVisible && outlineA > 0.01f) || (hasBubble && bubbleOutlineA > 0.01f))) {
             outlinePaint.setStyle(Paint.Style.FILL);
             float o = outlineW;
+            int mainTint = mainOutline.value(outlineTintOf(mainIn), t);
+            int bubbleTint = bubbleOutline.value(outlineTintOf(bubbleIn), t);
             if (pillVisible && outlineA > 0.01f) {
-                outlinePaint.setAlpha(Math.round(0x47 * outlineA));
+                outlinePaint.setColor(Colors.withAlpha(mainTint, outlineA));
                 tmpRect.set(mainRect);
                 tmpRect.inset(-o, -o);
                 canvas.drawRoundRect(tmpRect, r + o, r + o, outlinePaint);
             }
             if (hasBubble) {
-                outlinePaint.setAlpha(Math.round(0x47 * bubbleOutlineA));
+                outlinePaint.setColor(Colors.withAlpha(bubbleTint, bubbleOutlineA));
                 tmpRect.set(bubbleRect);
                 tmpRect.inset(-o, -o);
                 canvas.drawRoundRect(tmpRect, br + o, br + o, outlinePaint);
@@ -1772,7 +1881,7 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
                 }
             }
         }
-        if (pillVisible && bracketOn.value() > 0.01f) drawBrackets(canvas, r, hasBubble, br);
+        if (pillVisible && bracketOn.value() > 0.01f) drawBrackets(canvas, hasBubble);
         int mainColor = glass ? GLASS_COLOR : bodyColor(mainIn);
         boolean frost = glass && frostOn();
         int glassSave = glass ? canvas.saveLayerAlpha(0, 0, screenW, getHeight(), Math.round(255 * (frost ? FROST_PILL : GLASS_ALPHA))) : -1;
@@ -2102,7 +2211,16 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         }
         if (item.isMedia) {
             if (item.cardImage != null) {
-                drawArtPaused(c, mediaFx(item), left, midY - size / 2f, size, alpha, size * 0.26f, now(), PAUSED_ART_SHRINK);
+                MediaFx fx = mediaFx(item);
+                if (IslandSettings.spinArt()) {
+                    // Droidtools „spinning album art”: okrągła okładka kręci się jak płyta, staje przy pauzie
+                    int spinSave = c.save();
+                    c.rotate(fx.spin(now(), item.playing), left + size / 2f, midY);
+                    drawArtPaused(c, fx, left, midY - size / 2f, size, alpha, size / 2f, now(), PAUSED_ART_SHRINK);
+                    c.restoreToCount(spinSave);
+                } else {
+                    drawArtPaused(c, fx, left, midY - size / 2f, size, alpha, size * 0.26f, now(), PAUSED_ART_SHRINK);
+                }
             } else {
                 drawLeading(c, item, left, midY, size, alpha);
             }
@@ -2622,13 +2740,13 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
     }
 
     private float miniWaveWidth() {
-        return waveBars.length * dp(2.4f) + (waveBars.length - 1) * dp(1.8f);
+        return waveBars.length * dp(2.1f) + (waveBars.length - 1) * dp(1.6f);
     }
 
     private void drawMiniWave(Canvas c, IslandItem item, float left, float midY, float maxH, float alpha) {
         if (alpha <= 0.003f) return;
-        float bw = dp(2.4f);
-        float gap = dp(1.8f);
+        float bw = dp(2.1f);
+        float gap = dp(1.6f);
         float minH = dp(3f);
         float right = left + miniWaveWidth();
         int barColor = mediaFx(item).accent(now());
@@ -4011,6 +4129,16 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         final Tween speed = new Tween(1f, FX_EASE_MS);
         final Tween glow = new Tween(1f, FX_EASE_MS);
         final Tween pause = new Tween(0f, PAUSE_ART_MS);
+        final Tween seekWave = new Tween(0f, 320);
+        float spinDeg;
+        long spinAt;
+
+        /** Kąt obrotu okładki w kapsule: pełny obrót w 8 s, rośnie tylko podczas odtwarzania. */
+        float spin(long now, boolean playing) {
+            if (playing && spinAt != 0) spinDeg = (spinDeg + Math.min(100L, now - spinAt) * 0.045f) % 360f;
+            spinAt = now;
+            return spinDeg;
+        }
         boolean primed;
 
         float pauseAmount(long now) {
@@ -4302,6 +4430,8 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
 
         private final Paint beamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path beamPath = new Path();
+        private final Paint seekPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path seekPath = new Path();
 
         private void drawBeam(Canvas c, float hx, float hy, float bh, float barL, float alpha, int color) {
             if (alpha <= 0.01f) return;
@@ -4334,6 +4464,10 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
         MediaBody(IslandItem item, float w) {
             super(item, w);
             glowPaint.setMaskFilter(new BlurMaskFilter(dp(5), BlurMaskFilter.Blur.NORMAL));
+            seekPaint.setStyle(Paint.Style.STROKE);
+            seekPaint.setStrokeCap(Paint.Cap.ROUND);
+            seekPaint.setStrokeJoin(Paint.Join.ROUND);
+            seekPaint.setStrokeWidth(dp(3.2f));
             int textW = Math.max(1, Math.round(w - pad * 2 - art - dp(14) - tile - dp(10)));
             title = item.title == null ? null : layout(item.title, mediaTitlePaint(), textW, 1);
             artist = item.subtitle == null ? null : layout(item.subtitle, mediaArtistPaint(), textW, 1);
@@ -4476,22 +4610,54 @@ public final class IslandView extends View implements Choreographer.FrameCallbac
                 c.drawText(cur, x + pad, base, smallPaint);
             }
             float bh = dragged ? dp(7f) : dp(3.5f);
-            tmpRect.set(barL, sy - bh / 2f, barR, sy + bh / 2f);
+            float p = dragged ? seekFraction : (item.mediaDuration > 0 ? clamp01(pos / (float) item.mediaDuration) : 0f);
+            float head = barL + Math.max(bh * 2.4f, (barR - barL) * p);
+            // falujący pasek (Droidtools): fala tylko na odtworzonym odcinku, reszta toru płaska
+            boolean wavy = !dragged && IslandSettings.wavySeek();
+            fx.seekWave.set(wavy && item.playing ? 1f : 0f, nowT);
+            tmpRect.set(wavy ? Math.min(head, barR - bh) : barL, sy - bh / 2f, barR, sy + bh / 2f);
             fillPaint.setColor(Colors.withAlpha(0x33FFFFFF, a1));
             c.drawRoundRect(tmpRect, bh / 2f, bh / 2f, fillPaint);
-            float p = dragged ? seekFraction : (item.mediaDuration > 0 ? clamp01(pos / (float) item.mediaDuration) : 0f);
-            tmpRect.right = barL + Math.max(bh * 2.4f, (barR - barL) * p);
-            float head = tmpRect.right;
             float glowA = a1 * (0.8f + fx.liveness(nowT) * (0.05f + 0.15f * (float) Math.sin(fx.seekPhase)));
             int tint = Colors.blend(fx.accent(nowT), 0xFFFFFFFF, 0.45f);
             drawBeam(c, head - bh * 0.5f, sy, bh, barL, glowA, Colors.blend(tint, 0xFFFFFFFF, 0.4f));
             glowPaint.setColor(Colors.withAlpha(0xFFFFFFFF, glowA * 0.5f));
             c.drawCircle(head - bh * 0.6f, sy, bh * 1.1f, glowPaint);
-            fillPaint.setColor(0xFFFFFFFF);
-            fillPaint.setShader(new LinearGradient(barL, 0, head, 0, Colors.withAlpha(tint, a1),
-                    Colors.withAlpha(0xFFFFFFFF, a1), Shader.TileMode.CLAMP));
-            c.drawRoundRect(tmpRect, bh / 2f, bh / 2f, fillPaint);
-            fillPaint.setShader(null);
+            if (wavy) {
+                float amp = dp(2.7f) * fx.seekWave.value(nowT);
+                float waveLen = dp(20f);
+                float taper = dp(8f);
+                float step = dp(2f);
+                float end = head - bh * 0.5f;
+                float ph = (nowT % 1250L) / 1250f * TWO_PI;
+                seekPath.rewind();
+                boolean first = true;
+                float px = barL;
+                while (true) {
+                    if (px > end) px = end;
+                    float env = clamp01(Math.min((px - barL) / taper, (end - px) / taper));
+                    float py = sy + (float) Math.sin((px - barL) / waveLen * TWO_PI - ph) * amp * env;
+                    if (first) seekPath.moveTo(px, py);
+                    else seekPath.lineTo(px, py);
+                    first = false;
+                    if (px >= end) break;
+                    px += step;
+                }
+                seekPaint.setColor(0xFFFFFFFF);
+                seekPaint.setShader(new LinearGradient(barL, 0, head, 0, Colors.withAlpha(tint, a1),
+                        Colors.withAlpha(0xFFFFFFFF, a1), Shader.TileMode.CLAMP));
+                c.drawPath(seekPath, seekPaint);
+                seekPaint.setShader(null);
+                fillPaint.setColor(Colors.withAlpha(0xFFFFFFFF, a1));
+                c.drawCircle(end, sy, dp(3.3f), fillPaint);
+            } else {
+                tmpRect.set(barL, sy - bh / 2f, head, sy + bh / 2f);
+                fillPaint.setColor(0xFFFFFFFF);
+                fillPaint.setShader(new LinearGradient(barL, 0, head, 0, Colors.withAlpha(tint, a1),
+                        Colors.withAlpha(0xFFFFFFFF, a1), Shader.TileMode.CLAMP));
+                c.drawRoundRect(tmpRect, bh / 2f, bh / 2f, fillPaint);
+                fillPaint.setShader(null);
+            }
 
             float r2 = rowAlpha(el, 2);
             drawButtons(c, x, y + (1f - r2) * dp(8), alpha * r2);
